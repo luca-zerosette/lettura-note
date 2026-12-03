@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Leggi le note">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg">
+<title>Leggi le note</title>
+<style>
+  :root { --bg:#111; --fg:#f2f2f2; --accent:#ff9f0a; --dim:#3a3a3c; --card:#1c1c1e; --ok:#30d158; --bad:#ff453a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body {
+    margin:0; min-height:100dvh; background:var(--bg); color:var(--fg);
+    font-family:-apple-system, system-ui, sans-serif;
+    padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 20px);
+  }
+  .wrap { max-width:560px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  h1 { font-size:20px; font-weight:600; margin:4px 0 0; }
+  #levels { display:flex; gap:6px; overflow-x:auto; padding-bottom:4px; scrollbar-width:none; }
+  #levels button {
+    flex:none; border:0; border-radius:18px; padding:8px 12px; font-size:14px;
+    background:var(--dim); color:var(--fg); white-space:nowrap;
+  }
+  #levels button.on { background:var(--accent); color:#000; }
+  #lvInfo { font-size:14px; opacity:.7; min-height:18px; }
+
+  #sheet { background:#f6f1e7; border-radius:14px; overflow:hidden; position:relative; }
+  #staff { display:block; width:100%; height:auto; }
+  #staff .ln { stroke:#2a2a2a; stroke-width:1.2; }
+  #staff .acc { font-size:22px; font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Apple Symbols",serif; }
+  #staff .lab { font-size:12px; font-weight:600; }
+  #msg { min-height:24px; text-align:center; font-size:17px; }
+  #msg.ok { color:var(--ok); } #msg.bad { color:var(--bad); }
+  #stats { display:flex; justify-content:center; gap:18px; font-size:15px; opacity:.85; font-variant-numeric:tabular-nums; }
+  #mastery { height:6px; background:var(--dim); border-radius:3px; overflow:hidden; }
+  #mastery > div { height:100%; width:0; background:var(--ok); transition:width .2s; }
+
+  #streamCtl { display:flex; flex-direction:column; gap:10px; background:var(--card); border-radius:14px; padding:12px; }
+  .row { display:flex; align-items:center; gap:10px; }
+  .row > label { font-size:14px; opacity:.7; width:64px; flex:none; }
+  select { flex:1; min-width:0; background:var(--dim); color:var(--fg); border:0; border-radius:10px; padding:9px 10px; font-size:16px; }
+  input[type=range] { flex:1; accent-color:var(--accent); }
+  #speedVal { width:92px; text-align:right; font-size:14px; font-variant-numeric:tabular-nums; }
+  .big { border:0; border-radius:24px; padding:12px 20px; font-size:17px; font-weight:600; background:var(--accent); color:#000; }
+  .big.running { background:var(--bad); color:#fff; }
+
+  /* tastiera: una ottava di pianoforte, i tasti neri sopra i bianchi */
+  #kb { position:relative; height:150px; display:flex; gap:4px; touch-action:manipulation; user-select:none; -webkit-user-select:none; }
+  #kb .w {
+    flex:1; border:0; border-radius:0 0 10px 10px; background:#f2f2f2; color:#111;
+    display:flex; align-items:flex-end; justify-content:center; padding-bottom:10px;
+    font-size:15px; font-weight:600;
+  }
+  #kb .b {
+    position:absolute; top:0; height:58%; width:9.5%; border:0; border-radius:0 0 7px 7px;
+    background:#2c2c2e; color:#ddd; font-size:11px; line-height:1.15; z-index:1;
+    display:flex; align-items:flex-end; justify-content:center; padding-bottom:6px; box-shadow:0 2px 0 #000;
+  }
+  #kb .w.down { background:#ffd28a; } #kb .b.down { background:#8a5a10; }
+  #kb .w.good { background:#8ee6a6; } #kb .w.wrong, #kb .b.wrong { background:#ff8a80; }
+
+  .tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; }
+  .toggle { border:0; border-radius:20px; padding:9px 14px; font-size:15px; background:var(--dim); color:#aaa; }
+  .toggle.on { background:#2c2c2e; color:var(--fg); box-shadow:inset 0 0 0 2px var(--accent); }
+  #micBox { display:flex; align-items:center; gap:10px; width:100%; }
+  #micBox.hidden { display:none; }
+  .level { flex:1; height:8px; background:var(--dim); border-radius:4px; overflow:hidden; }
+  .level > div { height:100%; width:0; background:var(--ok); transition:width .08s; }
+  #heard { width:120px; font-size:15px; text-align:right; }
+  details { background:var(--card); border-radius:14px; padding:10px 14px; font-size:15px; line-height:1.45; }
+  details summary { cursor:pointer; opacity:.8; }
+  details p { margin:8px 0; opacity:.85; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Leggi le note</h1>
+  <div id="levels"></div>
+  <div id="lvInfo"></div>
+  <div id="mastery" title="Ultime 20 note: verde = giuste al primo colpo"><div></div></div>
+
+  <div id="sheet"><svg id="staff" viewBox="0 22 360 126" role="img" aria-label="Pentagramma"></svg></div>
+  <div id="msg"></div>
+  <div id="stats"></div>
+
+  <div id="streamCtl" class="hidden">
+    <div class="row"><label for="song">Brano</label><select id="song"></select></div>
+    <div class="row"><label for="speed">Velocità</label><input type="range" id="speed" min="20" max="120" step="5"><span id="speedVal"></span></div>
+    <button id="go" class="big">START</button>
+  </div>
+
+  <div id="kb"></div>
+
+  <div class="tools">
+    <button id="micBtn" class="toggle">🎸 Suona la chitarra</button>
+    <button id="soundBtn" class="toggle on">🔊 Suono</button>
+    <button id="namesBtn" class="toggle">Do Re Mi</button>
+  </div>
+  <div id="micBox" class="hidden">
+    <div class="level" title="Livello del microfono"><div id="micLevel"></div></div>
+    <div id="heard">Sento: –</div>
+  </div>
+
+  <details>
+    <summary>Come si gioca</summary>
+    <p>Leggi la nota arancione e rispondi toccando il tasto giusto, oppure attiva <b>🎸 Suona la chitarra</b> e suonala: il microfono riconosce la nota. Conta solo il nome, non l'ottava (la chitarra suona un'ottava sotto lo scritto, va bene lo stesso).</p>
+    <p>Se sbagli la nota diventa rossa e puoi riprovare; al secondo errore compare il nome. Le note che sbagli o che leggi lentamente tornano più spesso.</p>
+    <p>La barra verde sotto i livelli mostra le ultime 20 note: con 18 giuste al primo colpo il livello prende la ★ e puoi passare al successivo.</p>
+    <p>Dal livello 6 le note vengono dalle melodie della scaletta. Nel <b>Flusso</b> il brano scorre verso la linea arancione: nel livello 7 si ferma e ti aspetta, nell'8 va a tempo e le note che non suoni in tempo contano come mancate. Le durate sono disegnate in modo semplificato (niente travature né legature).</p>
+    <p>Da computer: tasti A W S E D F T G Y H U J come una tastiera di pianoforte (A = Do).</p>
+  </details>
+</div>
+
+<script src="melodie.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* ---------------- note ---------------- */
+const LET = "CDEFGAB", IT = ["Do","Re","Mi","Fa","Sol","La","Si"];
+const STEP = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+const PC_IT = ["Do","Do♯","Re","Re♯","Mi","Fa","Fa♯","Sol","Sol♯","La","La♯","Si"];
+const PC_EN = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+// "G#4" -> { li: indice della lettera, acc: -1/0/1, d: posizione sul pentagramma (gradi), midi }
+function parse(p) {
+  const m = /^([A-G])([#b]?)(\d)$/.exec(p);
+  const li = LET.indexOf(m[1]), o = +m[3], acc = m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0;
+  return { p, li, acc, d: o * 7 + li, midi: 12 * (o + 1) + STEP[m[1]] + acc };
+}
+const pcOf = n => ((n.midi % 12) + 12) % 12;
+const noteName = n => (st.names === "it" ? IT : LET)[n.li] + (n.acc > 0 ? "♯" : n.acc < 0 ? "♭" : "");
+const pcName = pc => (st.names === "it" ? PC_IT : PC_EN)[pc];
+// tutte le note naturali da..a
+function nat(from, to) {
+  const a = [];
+  for (let d = parse(from).d; d <= parse(to).d; d++) a.push(LET[d % 7] + Math.floor(d / 7));
+  return a;
+}
+const ALT = ["F#4","F#5","C#5","C#4","G#4","D#5","Bb4","Eb5","Bb3"];
+
+const LEVELS = [
+  { t:"1 · Sol La Si Do", info:"Quattro note al centro del pentagramma.", pool:["G4","A4","B4","C5"], n:1 },
+  { t:"2 · Pentagramma", info:"Tutte le righe e gli spazi, da Mi a Fa.", pool:nat("E4","F5"), n:1 },
+  { t:"3 · Tagli", info:"Anche le note sotto e sopra, con i tagli addizionali.", pool:nat("B3","B5"), n:1 },
+  { t:"4 · Gruppi di 4", info:"Quattro note da leggere di fila.", pool:nat("B3","B5"), n:4 },
+  { t:"5 · ♯ e ♭", info:"Sei note di fila, alcune con diesis o bemolle.", pool:nat("B3","B5"), alt:.35, n:6 },
+  { t:"6 · Frammenti", info:"Otto note prese dalle melodie della scaletta: alla fine scopri da quale brano.", frag:8 },
+  { t:"7 · Flusso", info:"Il brano scorre e si ferma sulla linea finché non suoni la nota giusta.", stream:"wait" },
+  { t:"8 · A tempo", info:"Il brano scorre a tempo: le note non suonate entro la linea sono mancate.", stream:"tempo" },
+];
+
+/* ---------------- stato salvato ---------------- */
+const KEY = "lettura-note-v1";
+const st = Object.assign({ level:0, names:"it", sound:true, speed:40, song:"rand", ns:{}, lv:{} },
+  (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })());
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
+const lvState = i => st.lv[i] || (st.lv[i] = { hist:[], star:false });
+
+/* ---------------- audio ---------------- */
+let ac = null;
+const ensureAC = () => {
+  if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+  if (ac.state === "suspended") ac.resume();
+  return ac;
+};
+function tone(midi) {
+  if (!st.sound || micOn) return;                    // con il microfono acceso il suono confonderebbe il riconoscimento
+  ensureAC();
+  const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+  o.type = "triangle"; o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.3, t + .01);
+  g.gain.exponentialRampToValueAtTime(.001, t + .9);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .95);
+}
+
+/* ---------------- disegno del pentagramma ---------------- */
+// righe a y = 50, 62, 74, 86, 98 (Mi4 sulla riga in basso); un grado = mezzo spazio = 6
+const Y = d => 98 - (d - 30) * 6;
+const INK = "#1d1d1d", CUR = "#e07800", OK = "#1d9a47", BAD = "#e0372c", MISS = "#c9a9a5";
+const CLEF = `<g transform="translate(9 50) scale(1.2)" fill="none" stroke="${INK}" stroke-width="2.3" stroke-linecap="round">
+  <path d="M14 30C8.5 30 8 22.5 13.5 21.5C21 20.5 25 29.5 20 36.5C15 43.5 3 41.5 3 31C3 21 12.5 15.5 17.5 8C21.5 1.5 21 -13.5 16.5 -13.5C11.5 -13.5 10 -5 11.5 4L17 49C17.8 55 12.5 58 8.5 55.5"/>
+  <circle cx="9.5" cy="52.5" r="2.8" fill="${INK}" stroke="none"/></g>`;
+function staffLines() {
+  let s = "";
+  for (let k = 0; k < 5; k++) s += `<line class="ln" x1="4" x2="356" y1="${50 + 12 * k}" y2="${50 + 12 * k}"/>`;
+  return s;
+}
+// una nota: teste piene sotto la minima, vuote da minima in su, senza gambo per la semibreve
+function noteSVG(n, x, c, rhythm, label) {
+  let s = "";
+  const y = Y(n.d);
+  for (let dd = 28; dd >= n.d; dd -= 2) s += `<line x1="${x - 11}" x2="${x + 11}" y1="${Y(dd)}" y2="${Y(dd)}" stroke="${INK}" stroke-width="1.2"/>`;
+  for (let dd = 40; dd <= n.d; dd += 2) s += `<line x1="${x - 11}" x2="${x + 11}" y1="${Y(dd)}" y2="${Y(dd)}" stroke="${INK}" stroke-width="1.2"/>`;
+  const dur = rhythm ? n.dur : 4, hollow = dur >= 8, whole = dur >= 16;
+  s += `<ellipse cx="${x}" cy="${y}" rx="${whole ? 7.4 : 6.6}" ry="4.7" transform="rotate(-20 ${x} ${y})" fill="${hollow ? "none" : c}" stroke="${c}" stroke-width="${hollow ? 2.1 : 0}"/>`;
+  if (!whole) {
+    const up = n.d < 34, sx = up ? x + 5.9 : x - 5.9, y1 = up ? y - 1 : y + 1, y2 = up ? y - 34 : y + 34;
+    s += `<line x1="${sx}" x2="${sx}" y1="${y1}" y2="${y2}" stroke="${c}" stroke-width="1.6"/>`;
+    if (rhythm && dur < 4) {
+      const flags = dur < 2 ? 2 : 1;
+      for (let f = 0; f < flags; f++) {
+        const fy = y2 + (up ? f * 7 : -f * 7), dy = up ? 1 : -1;
+        s += `<path d="M${sx} ${fy}c1 ${6 * dy} 9 ${8 * dy} 8 ${17 * dy}" fill="none" stroke="${c}" stroke-width="2.2"/>`;
+      }
+    }
+  }
+  if (rhythm && [3, 6, 12, 24].includes(dur)) s += `<circle cx="${x + 11}" cy="${(n.d - 30) % 2 === 0 ? y - 3 : y}" r="1.8" fill="${c}"/>`;
+  if (n.acc) s += `<text class="acc" x="${x - 19}" y="${y + (n.acc > 0 ? 7 : 5)}" fill="${c}">${n.acc > 0 ? "♯" : "♭"}</text>`;
+  if (label) s += `<text class="lab" x="${x}" y="143" text-anchor="middle" fill="${c}">${noteName(n)}</text>`;
+  return s;
+}
+const colorOf = (n, cur) => n.state === "ok" ? OK : n.state === "bad" ? BAD : n.state === "miss" ? MISS : cur ? CUR : INK;
+
+/* ---------------- melodie ---------------- */
+// srotola un brano: note con tempo d'inizio (in sedicesimi), più le stanghette di battuta
+function expand(num) {
+  const mel = MEL[num], [nb, bu] = METER[num] || [2, 4];
+  const notes = [], bars = new Set();
+  let t = 0, len = nb * bu, g = 0;
+  for (const key of mel.f.trim().split(/\s+/)) {
+    const T = t;
+    for (const tk of mel.s[key].trim().split(/\s+/)) {
+      const [p, d] = tk.split(":");
+      if (p[0] === "@") continue;
+      if (p !== "r") notes.push(Object.assign(parse(p), { t, dur: +d }));
+      t += +d;
+    }
+    if (key === "pk") { g = t; continue; }                 // levare: la prima battuta comincia dopo
+    // il Galop passa da 2/2 a 6/8 nella seconda e terza parte
+    const L = num == 20 && /^[pg][23]/.test(key) ? 12 : nb * bu;
+    if (L !== len) { len = L; g = T; }
+    for (let b = g + Math.ceil((T - g) / len - 1e-6) * len; b < t - 1e-6; b += len) if (b > 1e-6) bars.add(+b.toFixed(3));
+  }
+  bars.add(+t.toFixed(3));
+  return { num, notes, bars: [...bars].sort((a, b) => a - b), end: t };
+}
+const SONGS = Object.keys(MEL).map(Number);
+const randSong = () => SONGS[Math.floor(Math.random() * SONGS.length)];
+
+/* ---------------- livelli a passi ---------------- */
+const sess = { ok:0, err:0, streak:0, ms:[] };
+let round = null;
+
+// sceglie una nota: più spesso quelle sbagliate o lette lentamente
+function pickNote(pool, avoid) {
+  const w = pool.map(p => {
+    const s = st.ns[p] || { n:0, err:0, ms:0 };
+    const errRate = (s.err + .5) / (s.n + 1), slow = Math.min(2, (s.ms || 2000) / 2500);
+    return p === avoid ? 0 : .5 + 3 * errRate + slow;
+  });
+  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) return pool[i];
+  return pool[pool.length - 1];
+}
+function newRound() {
+  const L = LEVELS[st.level];
+  let notes, song = null;
+  if (L.frag) {
+    const e = expand(song = randSong());
+    const k = Math.floor(Math.random() * (e.notes.length - L.frag));
+    notes = e.notes.slice(k, k + L.frag).map(n => parse(n.p));
+  } else {
+    notes = [];
+    let last = round && round.notes.length === 1 ? round.notes[0].p : null;
+    for (let i = 0; i < L.n; i++) {
+      let p = pickNote(L.pool, last);
+      if (L.alt && Math.random() < L.alt) p = ALT[Math.floor(Math.random() * ALT.length)];
+      notes.push(parse(p)); last = p;
+    }
+  }
+  notes.forEach(n => { n.state = ""; n.err = 0; });
+  round = { notes, i:0, song, t0:performance.now(), done:false };
+  setMsg("");
+  render();
+}
+function record(n, first, ms) {
+  const s = st.ns[n.p] || (st.ns[n.p] = { n:0, err:0, ms:0 });
+  s.n++; if (!first) s.err++;
+  if (first && ms) s.ms = s.ms ? s.ms * .7 + ms * .3 : ms;
+  save();
+  if (LEVELS[st.level].stream) return;              // nel flusso la ★ si prende a fine brano
+  const lv = lvState(st.level);
+  lv.hist.push(first ? 1 : 0); if (lv.hist.length > 20) lv.hist.shift();
+  if (!lv.star && lv.hist.length === 20 && lv.hist.reduce((a, b) => a + b) >= 18) {
+    lv.star = true; buildLevels();
+    setMsg(st.level < LEVELS.length - 1 ? "★ Livello superato! Prova il prossimo" : "★ Livello superato!", "ok", 3500);
+  }
+  save();
+}
+function answerStep(pc, fromMic) {
+  if (!round || round.done) return;
+  const n = round.notes[round.i];
+  if (pc === pcOf(n)) {
+    const ms = performance.now() - round.t0, first = n.err === 0;
+    n.state = "ok";
+    if (first) { sess.ok++; sess.streak++; sess.ms.push(ms); if (sess.ms.length > 30) sess.ms.shift(); }
+    record(n, first, ms);
+    if (!fromMic) tone(n.midi);
+    round.i++; round.t0 = performance.now();
+    if (round.i >= round.notes.length) {
+      round.done = true;
+      if (round.song) setMsg(`Era «${TITLES[round.song]}»`, "ok"); else setMsg("✓", "ok");
+      setTimeout(newRound, round.song ? 2200 : round.notes.length > 1 ? 700 : 350);
+    } else setMsg("");
+  } else {
+    n.err++; sess.err++; sess.streak = 0;
+    n.state = "bad"; n.reveal = n.err >= 2;
+    setMsg(`No, non è ${pcName(pc)}` + (n.reveal ? ` · è ${noteName(n)}` : " · riprova"), "bad");
+    if (!fromMic) tone(n.midi - pcOf(n) + pc);
+    setTimeout(() => { if (n.state === "bad") { n.state = ""; render(); } }, 450);
+  }
+  render();
+}
+function renderSteps() {
+  const ns = round.notes, k = ns.length;
+  let s = staffLines() + CLEF;
+  ns.forEach((n, i) => {
+    const x = k === 1 ? 205 : 78 + (i + .5) * (268 / k);
+    const cur = i === round.i && !round.done;
+    s += noteSVG(n, x, colorOf(n, cur), false, n.state === "ok" || n.reveal);
+    if (cur && k > 1) s += `<path d="M${x - 5} 133l5-7 5 7z" fill="${CUR}"/>`;
+  });
+  $("staff").innerHTML = s;
+}
+
+/* ---------------- flusso ---------------- */
+const PLAY = 100;                        // la linea su cui suonare (x)
+let S = null;
+// posizioni orizzontali: proporzionali alla durata, ma mai più strette di una croma né più larghe di 3/4
+function layout(e) {
+  let x = 0;
+  e.notes.forEach((n, i) => {
+    if (i) x += 10 * Math.min(12, Math.max(2, n.t - e.notes[i - 1].t));
+    n.x = x; n.state = ""; n.err = 0;
+  });
+}
+// da tempo (sedicesimi) a posizione: interpolazione tra le note
+function xAt(ns, t) {
+  if (t <= ns[0].t) return ns[0].x + (t - ns[0].t) * 10;
+  for (let i = 1; i < ns.length; i++) {
+    if (t < ns[i].t) { const a = ns[i - 1], b = ns[i]; return a.x + (t - a.t) / (b.t - a.t) * (b.x - a.x); }
+  }
+  const z = ns[ns.length - 1];
+  return z.x + Math.min(t - z.t, 12) * 10;
+}
+function xBar(ns, t) {
+  const i = ns.findIndex(n => Math.abs(n.t - t) < 1e-3);
+  if (i > 0) return ns[i].x - Math.min(15, (ns[i].x - ns[i - 1].x) / 2);
+  return xAt(ns, t);
+}
+function bpmOf(num) { return Math.round(MEL[num].bpm * st.speed / 100); }
+function startStream() {
+  const num = st.song === "rand" ? randSong() : +st.song;
+  const e = expand(num); layout(e);
+  const mode = LEVELS[st.level].stream;
+  const sps = bpmOf(num) / 60 * 4;                // sedicesimi al secondo
+  const [nb, bu] = METER[num] || [2, 4];
+  S = { e, num, mode, sps, ti:0, tau:-nb * bu, last:performance.now(), ok:0, err:0, miss:0,
+        E:.45 * sps, Lw:.35 * sps, running:true };
+  $("go").textContent = "STOP"; $("go").classList.add("running");
+  setMsg(`${TITLES[num]} · ${bpmOf(num)} bpm`);
+  requestAnimationFrame(tick);
+}
+function stopStream(done) {
+  if (!S) return;
+  S.running = false;
+  $("go").textContent = "START"; $("go").classList.remove("running");
+  if (done) {
+    const tot = S.e.notes.length, pct = Math.round(100 * S.ok / tot);
+    const extra = S.mode === "tempo" ? `, ${S.miss} mancate` : "";
+    let txt = `Fine: ${S.ok}/${tot} giuste al primo colpo (${pct}%), ${S.err} errori${extra}`;
+    if (pct >= 90) { const lv = lvState(st.level); if (!lv.star) { lv.star = true; save(); buildLevels(); } txt = "★ " + txt; }
+    setMsg(txt, pct >= 90 ? "ok" : "");
+  }
+}
+function tick(now) {
+  if (!S || !S.running) return;
+  const dt = Math.min(.1, (now - S.last) / 1000); S.last = now;
+  const ns = S.e.notes;
+  let tau = S.tau + dt * S.sps;
+  if (S.mode === "wait" && ns[S.ti] && tau > ns[S.ti].t) tau = ns[S.ti].t;     // aspetta sulla linea
+  if (S.mode === "tempo") while (ns[S.ti] && tau > ns[S.ti].t + S.Lw) {
+    ns[S.ti].state = "miss"; S.miss++; S.ti++; sess.streak = 0;
+  }
+  S.tau = tau;
+  renderStream();
+  updStats();
+  if (S.ti >= ns.length && tau >= S.e.end) return stopStream(true);
+  requestAnimationFrame(tick);
+}
+function answerStream(pc, fromMic) {
+  if (!S || !S.running) return;
+  const n = S.e.notes[S.ti];
+  if (!n) return;
+  if (S.mode === "tempo" && S.tau < n.t - S.E) return;          // troppo presto: non conta
+  if (pc === pcOf(n)) {
+    n.state = "ok"; S.ti++;
+    if (n.err === 0) { S.ok++; sess.ok++; sess.streak++; }
+    record(n, n.err === 0, null);
+    if (!fromMic) tone(n.midi);
+  } else {
+    n.err++; n.state = "bad"; S.err++; sess.err++; sess.streak = 0;
+    if (!fromMic) tone(n.midi - pcOf(n) + pc);
+    setTimeout(() => { if (n.state === "bad") n.state = ""; }, 400);
+  }
+}
+function renderStream() {
+  let s = staffLines();
+  s += `<rect x="${PLAY - 14}" y="30" width="28" height="96" rx="6" fill="${CUR}" opacity=".13"/>`;
+  s += `<line x1="${PLAY}" x2="${PLAY}" y1="32" y2="124" stroke="${CUR}" stroke-width="1.5" opacity=".6"/>`;
+  s += `<defs><clipPath id="cl"><rect x="48" y="0" width="312" height="150"/></clipPath></defs><g clip-path="url(#cl)">`;
+  if (S) {
+    const ns = S.e.notes, off = PLAY - xAt(ns, S.tau);
+    for (const b of S.e.bars) {
+      const x = xBar(ns, b) + off;
+      if (x > 40 && x < 370) s += `<line x1="${x}" x2="${x}" y1="50" y2="98" stroke="${INK}" stroke-width="1.3"/>`;
+    }
+    ns.forEach((n, i) => {
+      const x = n.x + off;
+      if (x > 20 && x < 390) s += noteSVG(n, x, colorOf(n, i === S.ti), true, false);
+    });
+  }
+  s += `</g>` + `<rect x="0" y="22" width="46" height="126" fill="#f6f1e7"/>` +
+       `<g>${staffLines().replace(/x2="356"/g, 'x2="48"')}</g>` + CLEF;
+  $("staff").innerHTML = s;
+}
+
+/* ---------------- interfaccia ---------------- */
+let msgHold = 0;
+function setMsg(t, cls, hold) {
+  if (performance.now() < msgHold && !hold) return;          // il messaggio della ★ resta qualche secondo
+  $("msg").textContent = t; $("msg").className = cls || "";
+  if (hold) msgHold = performance.now() + hold;
+}
+function updStats() {
+  const avg = sess.ms.length ? (sess.ms.reduce((a, b) => a + b) / sess.ms.length / 1000).toFixed(1).replace(".", ",") : "–";
+  const miss = S && S.mode === "tempo" ? ` <span>○ ${S.miss}</span>` : "";
+  $("stats").innerHTML = `<span>✓ ${sess.ok}</span><span>✗ ${sess.err}</span>${miss}<span>serie ${sess.streak}</span>` +
+    (LEVELS[st.level].stream ? "" : `<span>⏱ ${avg} s</span>`);
+  const h = lvState(st.level).hist;
+  $("mastery").firstChild.style.width = (h.reduce((a, b) => a + b, 0) / 20 * 100) + "%";
+}
+function render() {
+  if (LEVELS[st.level].stream) renderStream(); else if (round) renderSteps();
+  updStats();
+}
+function buildLevels() {
+  $("levels").innerHTML = "";
+  LEVELS.forEach((L, i) => {
+    const b = document.createElement("button");
+    b.textContent = L.t + (lvState(i).star ? " ★" : "");
+    b.className = i === st.level ? "on" : "";
+    b.onclick = () => setLevel(i);
+    $("levels").appendChild(b);
+  });
+  $("levels").children[st.level].scrollIntoView({ block:"nearest", inline:"nearest" });
+}
+function setLevel(i) {
+  stopStream(false); S = null; msgHold = 0;
+  st.level = i; save();
+  sess.ok = sess.err = sess.streak = 0; sess.ms = [];
+  buildLevels();
+  const L = LEVELS[i];
+  $("lvInfo").textContent = L.info;
+  $("streamCtl").classList.toggle("hidden", !L.stream);
+  if (L.stream) { round = null; setMsg("Scegli un brano e premi START"); render(); }
+  else newRound();
+}
+function answer(pc, fromMic) {
+  if (LEVELS[st.level].stream) answerStream(pc, fromMic); else answerStep(pc, fromMic);
+  if (!LEVELS[st.level].stream) updStats();
+}
+
+// tastiera
+const WHITE = [0, 2, 4, 5, 7, 9, 11], BLACK = [[1, 0], [3, 1], [6, 3], [8, 4], [10, 5]];
+const keyEl = {};
+function buildKeyboard() {
+  const kb = $("kb"); kb.innerHTML = "";
+  WHITE.forEach((pc, i) => {
+    const b = document.createElement("button"); b.className = "w"; b.dataset.pc = pc;
+    b.textContent = (st.names === "it" ? IT : LET)[i];
+    kb.appendChild(b); keyEl[pc] = b;
+  });
+  BLACK.forEach(([pc, after]) => {
+    const b = document.createElement("button"); b.className = "b"; b.dataset.pc = pc;
+    const nx = st.names === "it" ? IT : LET;
+    b.textContent = nx[after] + "♯";
+    b.title = `${nx[after]}♯ = ${nx[after + 1]}♭`;
+    b.style.left = `calc(${(after + 1) / 7 * 100}% - 4.75%)`;
+    kb.appendChild(b); keyEl[pc] = b;
+  });
+}
+function press(pc, fromMic) {
+  const el = keyEl[pc];
+  if (el) { el.classList.add("down"); setTimeout(() => el.classList.remove("down"), 160); }
+  answer(pc, fromMic);
+}
+$("kb").addEventListener("pointerdown", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  e.preventDefault(); ensureAC(); press(+b.dataset.pc, false);
+});
+const PCKEYS = { a:0, w:1, s:2, e:3, d:4, f:5, t:6, g:7, y:8, h:9, u:10, j:11 };
+document.addEventListener("keydown", e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /SELECT|INPUT/.test(e.target.tagName)) return;
+  const pc = PCKEYS[e.key.toLowerCase()];
+  if (pc !== undefined) { ensureAC(); press(pc, false); }
+});
+
+$("soundBtn").onclick = () => { st.sound = !st.sound; save(); $("soundBtn").classList.toggle("on", st.sound); $("soundBtn").textContent = st.sound ? "🔊 Suono" : "🔇 Muto"; };
+$("namesBtn").onclick = () => { st.names = st.names === "it" ? "en" : "it"; save(); applyNames(); render(); };
+function applyNames() { $("namesBtn").textContent = st.names === "it" ? "Do Re Mi" : "C D E"; buildKeyboard(); }
+
+// brani e velocità del flusso
+SONGS.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = TITLES[n]; $("song").appendChild(o); });
+$("song").insertAdjacentHTML("afterbegin", '<option value="rand">A caso</option>');
+$("song").value = st.song;
+$("song").onchange = () => { st.song = $("song").value; save(); updSpeed(); };
+$("speed").value = st.speed;
+function updSpeed() {
+  $("speedVal").textContent = st.speed + "%" + (st.song !== "rand" ? ` · ${bpmOf(+st.song)} bpm` : "");
+}
+$("speed").oninput = () => { st.speed = +$("speed").value; save(); updSpeed(); };
+$("go").onclick = () => { ensureAC(); S && S.running ? stopStream(false) : startStream(); };
+
+/* ---------------- microfono: riconoscimento della nota ----------------
+   Autocorrelazione normalizzata (come nell'accordatore del metronomo): l'onda
+   si somiglia di più quando è spostata di un periodo. Una nota "conta" quando
+   la stessa altezza resta stabile per qualche analisi ed è un attacco nuovo
+   (salto di volume) oppure una nota diversa dalla precedente. */
+let micOn = false, micStream = null, micSrc = null, an = null, micRaf = 0;
+const buf = new Float32Array(2048);
+function detectPitch(x, sr) {
+  const N = x.length;
+  let rms = 0;
+  for (let i = 0; i < N; i++) rms += x[i] * x[i];
+  rms = Math.sqrt(rms / N);
+  if (rms < .004) return { f:-1, rms };
+  const minLag = Math.floor(sr / 1100), maxLag = Math.floor(sr / 70), half = N - maxLag;
+  const nsdf = new Float32Array(maxLag + 2);
+  let max = 0;
+  for (let lag = minLag; lag <= maxLag + 1; lag++) {
+    let r = 0, m = 0;
+    for (let i = 0; i < half; i++) { const a = x[i], b = x[i + lag]; r += a * b; m += a * a + b * b; }
+    nsdf[lag] = m ? 2 * r / m : 0;
+    if (lag <= maxLag && nsdf[lag] > max) max = nsdf[lag];
+  }
+  if (max < .82) return { f:-1, rms };
+  for (let l = minLag + 1; l <= maxLag; l++) {
+    if (nsdf[l] > .9 * max && nsdf[l] >= nsdf[l - 1] && nsdf[l] >= nsdf[l + 1]) {
+      const a = nsdf[l - 1], b = nsdf[l], c = nsdf[l + 1];
+      const shift = (a - c) / (2 * (a - 2 * b + c) || 1);
+      return { f: sr / (l + shift), rms };
+    }
+  }
+  return { f:-1, rms };
+}
+const det = { last:-1, count:0, fired:-1, armed:true, hist:[], quiet:0, frame:0 };
+function micLoop() {
+  if (!micOn) return;
+  micRaf = requestAnimationFrame(micLoop);
+  if (det.frame++ % 2) return;                        // ~30 analisi al secondo
+  an.getFloatTimeDomainData(buf);
+  const { f, rms } = detectPitch(buf, ac.sampleRate);
+  $("micLevel").style.width = Math.max(0, Math.min(100, (20 * Math.log10(rms + 1e-9) + 60) / 60 * 100)) + "%";
+  // attacco: il volume sale di colpo rispetto al minimo delle ultime analisi
+  det.hist.push(rms); if (det.hist.length > 6) det.hist.shift();
+  if (rms > .01 && rms > 1.8 * Math.min(...det.hist)) det.armed = true;
+  if (f < 0) {
+    if (++det.quiet > 8) { det.fired = -1; det.last = -1; det.count = 0; }
+    return;
+  }
+  det.quiet = 0;
+  const midi = Math.round(69 + 12 * Math.log2(f / 440)), pc = ((midi % 12) + 12) % 12;
+  if (midi === det.last) det.count++; else { det.last = midi; det.count = 1; }
+  $("heard").textContent = "Sento: " + pcName(pc);
+  if (det.count === 3 && (det.armed || pc !== det.fired)) {
+    det.fired = pc; det.armed = false;
+    press(pc, true);
+  }
+}
+async function startMic() {
+  if (!navigator.mediaDevices?.getUserMedia) { setMsg("Microfono non disponibile: apri la pagina da https:// o da localhost", "bad"); return; }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:false, noiseSuppression:false, autoGainControl:false } });
+  } catch (e) {
+    setMsg(e.name === "NotAllowedError" ? "Permesso microfono negato: consentilo dall'icona nella barra degli indirizzi" :
+           e.name === "NotFoundError" ? "Nessun microfono trovato" : "Errore microfono: " + e.name, "bad");
+    return;
+  }
+  ensureAC();
+  an = ac.createAnalyser(); an.fftSize = 2048;
+  micSrc = ac.createMediaStreamSource(micStream); micSrc.connect(an);
+  const mute = ac.createGain(); mute.gain.value = 0; an.connect(mute).connect(ac.destination);
+  micOn = true; det.fired = -1; det.armed = true;
+  $("micBtn").classList.add("on"); $("micBox").classList.remove("hidden");
+  setMsg("Suona la nota arancione");
+  micLoop();
+}
+function stopMic() {
+  micOn = false; cancelAnimationFrame(micRaf);
+  micStream?.getTracks().forEach(t => t.stop()); micStream = null;
+  try { micSrc?.disconnect(); an?.disconnect(); } catch {}
+  $("micBtn").classList.remove("on"); $("micBox").classList.add("hidden");
+  $("heard").textContent = "Sento: –"; $("micLevel").style.width = "0";
+}
+$("micBtn").onclick = () => micOn ? stopMic() : startMic();
+
+/* ---------------- avvio ---------------- */
+$("soundBtn").classList.toggle("on", st.sound); $("soundBtn").textContent = st.sound ? "🔊 Suono" : "🔇 Muto";
+applyNames(); updSpeed();
+setLevel(Math.min(st.level, LEVELS.length - 1));
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
